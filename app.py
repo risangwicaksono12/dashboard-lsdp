@@ -45,8 +45,20 @@ def clean_daerah(name):
     return s.strip()
 
 
+def fmt_id(val, dec=0):
+    """Format angka Indonesia: titik ribuan, koma desimal."""
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return str(val)
+    if np.isnan(num):
+        return "0"
+    s = f"{num:,.{dec}f}"
+    return s.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def dms_to_dd(coord_str):
-    """Mengonversi koordinat DMS atau desimal menjadi (lat, lon)."""
+    """Mengonversi koordinat DMS atau desimal menjadi (lat, lon) dalam wilayah Indonesia."""
     if pd.isna(coord_str):
         return None, None
     text = str(coord_str).strip()
@@ -64,29 +76,41 @@ def dms_to_dd(coord_str):
                 dd = -dd
             vals.append((dd, h))
         lat, lon = vals[0][0], vals[1][0]
-        if abs(lat) > 20 and abs(lon) <= 20:
+        h1, h2 = vals[0][1], vals[1][1]
+        if abs(lat) > 20 and 85 <= abs(lon) <= 150:
             lat, lon = lon, lat
-        if lat > 0 and "S" not in vals[0][1] and "LS" not in vals[0][1]:
-            if lat < 12 and vals[0][1] not in ["N", "LU"]:
-                lat = -lat
-        return lat, lon
+            h1, h2 = h2, h1
+        if h1 not in ["N", "LU", "S", "LS"] and 0 < lat < 15:
+            lat = -lat
+        if h2 not in ["E", "BT", "W", "BB"] and lon < 0:
+            lon = abs(lon)
+        if -15 <= lat <= 10 and 90 <= lon <= 145:
+            return lat, lon
+        return None, None
 
     nums = re.findall(r"(-?\d+\.\d+)", text)
     if len(nums) >= 2:
         lat, lon = float(nums[0]), float(nums[1])
         upper = text.upper()
+        if abs(lat) > 20 and 85 <= abs(lon) <= 150:
+            lat, lon = lon, lat
         if ("S" in upper or "LS" in upper) and lat > 0:
             lat = -lat
         if ("W" in upper or "BB" in upper) and lon > 0:
             lon = -lon
-        if abs(lat) > 20 and abs(lon) <= 20:
-            lat, lon = lon, lat
-        return lat, lon
+        if -15 <= lat <= 10 and 90 <= lon <= 145:
+            return lat, lon
     return None, None
 
 
 def render_table(df):
-    st.markdown(df.to_html(index=False, escape=False), unsafe_allow_html=True)
+    df_disp = df.copy()
+    for col in df_disp.columns:
+        if pd.api.types.is_numeric_dtype(df_disp[col]):
+            df_disp[col] = df_disp[col].apply(
+                lambda x: fmt_id(x, 0 if pd.notna(x) and float(x).is_integer() else 2)
+            )
+    st.markdown(df_disp.to_html(index=False, escape=False), unsafe_allow_html=True)
 
 
 @st.cache_data(ttl=300)
@@ -210,11 +234,11 @@ st.title("📊 Dashboard Kelengkapan Dokumen Program LSDP")
 st.caption(f"Mode Tampilan: **{pilihan_daerah}** | Auto-update dari Google Drive setiap 5 menit")
 
 k1, k2, k3, k4, k5 = st.columns(5)
-k1.metric("Jumlah Daerah", f"{len(awp_sub)} Daerah")
-k2.metric("Rata-rata Kelengkapan", f"{df_ring['Pct_Sudah'].mean():.1f}%")
-k3.metric("Alokasi Hibah 2027", f"Rp {awp_sub['ALOKASI HIBAH 2027'].sum()/1e9:,.2f} M")
-k4.metric("Usulan On Granting (K1)", f"Rp {awp_sub['USULAN DAERAH ON GRANTING (K1)'].sum()/1e9:,.2f} M")
-k5.metric("Dukungan APBD (K3)", f"Rp {awp_sub['DUKUNGAN APBD (K3)'].sum()/1e9:,.2f} M")
+k1.metric("Jumlah Daerah", f"{fmt_id(len(awp_sub), 0)} Daerah")
+k2.metric("Rata-rata Kelengkapan", f"{fmt_id(df_ring['Pct_Sudah'].mean(), 1)}%")
+k3.metric("Alokasi Hibah 2027", f"Rp {fmt_id(awp_sub['ALOKASI HIBAH 2027'].sum() / 1e9, 2)} M")
+k4.metric("Usulan On Granting (K1)", f"Rp {fmt_id(awp_sub['USULAN DAERAH ON GRANTING (K1)'].sum() / 1e9, 2)} M")
+k5.metric("Dukungan APBD (K3)", f"Rp {fmt_id(awp_sub['DUKUNGAN APBD (K3)'].sum() / 1e9, 2)} M")
 
 st.divider()
 
@@ -230,19 +254,32 @@ with tab_utama:
 
     with col_left:
         st.subheader("📍 Peta Lokasi Usulan TPST")
-        valid_map = coord_sub.dropna(subset=["lat", "lon"])
+        valid_map = coord_sub.dropna(subset=["lat", "lon"]).copy()
         if not valid_map.empty:
+            if is_filtered:
+                center_lat = float(valid_map["lat"].iloc[0])
+                center_lon = float(valid_map["lon"].iloc[0])
+                zoom_val = 11
+            else:
+                center_lat = -2.5
+                center_lon = 118.0
+                zoom_val = 4
+
             fig_map = px.scatter_map(
                 valid_map,
                 lat="lat",
                 lon="lon",
                 hover_name="Daerah_Clean",
                 hover_data=["Status", "Titik Koordinat"],
-                zoom=4 if not is_filtered else 10,
+                center={"lat": center_lat, "lon": center_lon},
+                zoom=zoom_val,
                 height=380,
             )
+            fig_map.update_traces(marker=dict(size=12, color="#ef4444"))
             fig_map.update_layout(map_style="open-street-map", margin=dict(l=0, r=0, t=0, b=0))
             st.plotly_chart(fig_map, use_container_width=True)
+            if is_filtered:
+                st.caption(f"Titik Koordinat: {valid_map['Titik Koordinat'].iloc[0]}")
         else:
             st.info("Titik koordinat belum tersedia untuk pilihan ini.")
 
@@ -263,14 +300,14 @@ with tab_utama:
                     "Status Offtaker",
                 ],
                 "Keterangan": [
-                    r["Daerah_Clean"],
-                    str(r.get("Status", "-")),
-                    f"Rp {r['ALOKASI HIBAH 2027']:,.0f}",
-                    f"Rp {r['USULAN DAERAH ON GRANTING (K1)']:,.0f}",
-                    f"Rp {r['USULAN BELANJA KEMENDAGRI (K2)']:,.0f}",
-                    f"Rp {r['DUKUNGAN APBD (K3)']:,.0f}",
-                    str(lahan_txt),
-                    str(gab_txt),
+                    r["Daerah_Clean"] if is_filtered else "Semua Daerah (30 Daerah)",
+                    str(r.get("Status", "-")) if is_filtered else "-",
+                    f"Rp {fmt_id(awp_sub['ALOKASI HIBAH 2027'].sum(), 0)}",
+                    f"Rp {fmt_id(awp_sub['USULAN DAERAH ON GRANTING (K1)'].sum(), 0)}",
+                    f"Rp {fmt_id(awp_sub['USULAN BELANJA KEMENDAGRI (K2)'].sum(), 0)}",
+                    f"Rp {fmt_id(awp_sub['DUKUNGAN APBD (K3)'].sum(), 0)}",
+                    str(lahan_txt) if is_filtered else "Lihat tab Rincian Anggaran & Lahan",
+                    str(gab_txt) if is_filtered else "Lihat sheet teknis",
                 ],
             })
             render_table(info_df)
