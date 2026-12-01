@@ -232,7 +232,7 @@ with tab_utama:
         st.subheader("📍 Peta Lokasi Usulan TPST")
         valid_map = coord_sub.dropna(subset=["lat", "lon"])
         if not valid_map.empty:
-            fig_map = px.scatter_mapbox(
+            fig_map = px.scatter_map(
                 valid_map,
                 lat="lat",
                 lon="lon",
@@ -241,7 +241,7 @@ with tab_utama:
                 zoom=4 if not is_filtered else 10,
                 height=380,
             )
-            fig_map.update_layout(mapbox_style="open-street-map", margin=dict(l=0, r=0, t=0, b=0))
+            fig_map.update_layout(map_style="open-street-map", margin=dict(l=0, r=0, t=0, b=0))
             st.plotly_chart(fig_map, use_container_width=True)
         else:
             st.info("Titik koordinat belum tersedia untuk pilihan ini.")
